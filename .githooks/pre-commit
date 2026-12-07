@@ -1,0 +1,3 @@
+#!/bin/bash
+# Blocks a commit that names a company, person or private id (tools/check-private.py).
+exec python3 -I "$(git rev-parse --show-toplevel)/tools/check-private.py"

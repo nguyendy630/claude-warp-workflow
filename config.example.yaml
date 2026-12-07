@@ -1,0 +1,106 @@
+# claude-kit configuration. Copy to config.yaml (gitignored) or let the kit-setup skill
+# write it. Everything machine- or company-specific lives here, never in the scripts.
+version: 1
+
+machine:
+  name: work-mac            # free text, shows in kit doctor and Slack posts
+  role: host                # host: runs the unattended kitchen jobs | workstation: setup only
+                            # Only ONE machine may be host. Move it with kit host export/import.
+  job_prefix: kit.          # launchd label prefix for this kit's jobs (kit.okayu, kit.oncall, ...)
+
+owner:
+  name: Your Name
+  email: you@example.com    # used for authorship and "requests from my org" checks
+  trusted_domains: [example.com]
+
+claude:
+  pstack: {marketplace: pstack-claude, version: 0.9.178}   # bumped by kit update pstack
+  sync: [claude_md, pstack_models, mods, mode_skill]          # what the repo links into ~/.claude
+
+phoenix:
+  enabled: true
+  port: 6006
+
+slack:
+  enabled: true
+  channel_id: C0XXXXXXXXX   # the kitchen handoff channel; courier posts only here
+
+# Unattended lanes. Loaded only when machine.role is host. The names are the kitchen's
+# roles: okayu watches PRs, onigiri fixes them, wasabi reviews them, shokunin takes and
+# checks requests, omakase builds them, courier/mailman carry Slack/email in and out,
+# oncall watches for outages.
+# runner: local (launchd on this Mac) | cloud (Claude cloud scheduled task).
+# kit refuses cloud for a lane whose projects sit on an internal git host or tracker.
+lanes:
+  okayu:       {enabled: true,  runner: local}     # PR watcher + scheduler + merger
+  onigiri:     {enabled: true,  runner: local}     # needs okayu
+  wasabi:      {enabled: true,  runner: local}     # needs okayu
+  shokunin:    {enabled: true,  runner: local, daily_budget_usd: 100}   # needs omakase, okayu
+  omakase:     {enabled: true,  runner: local}     # needs shokunin
+  courier:     {enabled: true}                     # needs slack.enabled
+  mailman:     {enabled: false}                    # needs shokunin + the claude.ai M365 connector
+  oncall:      {enabled: true,  runner: local}
+  teams_daily: {enabled: false}                    # needs the claude.ai M365 connector
+
+sandboxes:
+  engine: sbx
+  ram_budget_gb: 12         # heavy sandboxes share one lock; only this much runs at once
+  policy:
+    base: balanced
+    allow: []               # e.g. git.example.com:443, jira.example.com:443, localhost:6006
+  defs:
+    test-db:
+      enabled: true
+      purpose: test-postgres
+      cpus: 2
+      memory_gb: 2
+      port: 55434
+      heavy: false
+      fallback: docker-desktop   # docker-desktop | host | unverified
+    build:
+      enabled: true
+      purpose: docker-build-check
+      cpus: 4
+      memory_gb: 12
+      docker_disk_gb: 30
+      heavy: true
+      fallback: unverified
+    pilot:
+      enabled: true
+      purpose: risky-commands    # npm with install scripts, tests on new dependencies
+      cpus: 4
+      memory_gb: 6
+      heavy: true
+      fallback: unverified
+
+# One profile per repo the kitchen may work on. kit-setup proposes these from the repo itself.
+projects:
+  example-app:
+    path: ~/dev/example-app
+    git_host: github.com
+    repo: owner/example-app
+    base_branches: [main]
+    branch_pattern: "feature/{ticket}"
+    tickets: {system: github-issues}    # jira {url, project} | github-issues | none
+    commit_rules: []                    # e.g. "subject starts with the ticket key"
+    commands:
+      worktree: git worktree add
+      install: npm ci
+      gate: npm run lint
+      test: npm test
+      build: npm run build
+    sandboxes: {risky_commands: pilot, docker_check: null, test_db: null}
+    lanes: [okayu, onigiri, wasabi]
+
+mcp:
+  servers: [phoenix, context7]          # each installed by kit install with read-only defaults
+
+# Names only; values live in the macOS keychain (service = name). needed_by lists the
+# lanes, MCP servers or roles that need it; kit-setup reports only the missing ones that
+# something enabled needs. Rename freely to match items you already have.
+secrets:
+  - {name: kit-claude-token,  purpose: "headless claude -p runs (claude setup-token)", needed_by: [host]}
+  - {name: kit-slack-bot,     purpose: "Slack bot token (xoxb-)",                     needed_by: [courier]}
+  - {name: kit-slack-app,     purpose: "Slack app token for Socket Mode (xapp-)",     needed_by: [courier]}
+  - {name: kit-tracker-token, purpose: "ticket tracker API token (e.g. Jira PAT)",    needed_by: [shokunin, mcp:jira]}
+  - {name: kit-wiki-token,    purpose: "wiki API token (e.g. Confluence PAT)",        needed_by: [mcp:confluence]}
